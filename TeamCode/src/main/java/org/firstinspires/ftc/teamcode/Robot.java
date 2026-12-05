@@ -11,6 +11,8 @@ import static org.firstinspires.ftc.teamcode.Pedro.Constants.*;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.IMU;
 import com.qualcomm.robotcore.util.Range;
@@ -50,15 +52,11 @@ public class Robot{
     private DcMotor intake_motor;
     private Servo rightActuator;
     private DcMotor left_front_drive, left_rear_drive, right_front_drive, right_rear_drive;
-    private CRServo windmillServo;
-    private DcMotor launcher;
-
+    public CRServo windmillServo;
+    public DcMotorEx launcher;
     public Robot() {
-        initDrive();
-        initIMU();
-        initPinPoint();
-    }
 
+    }
     private void initDrive()
     {
         left_front_drive  = hardwareMap.get(DcMotor.class, "left_front_drive");
@@ -108,7 +106,8 @@ public class Robot{
     private double tagLocationArea, tagLocationWidth, tagLocationHeight;
     private double angleToGoal; //in radians
     private double speedAdjustment = 1;
-    public void setPower(double left_front, double right_front, double left_back, double right_back)
+    private ElapsedTime feederTimer = new ElapsedTime();
+    private void setPower(double left_front, double right_front, double left_back, double right_back)
     {
         // Loop through all values in the speeds[] array and find the greatest
         // *magnitude*.  Not the greatest velocity.
@@ -215,17 +214,15 @@ public class Robot{
         SPIN_UP,
         LAUNCH,
         LAUNCHING,
-        STOPPED
+        SPIN_DOWN
     }
     public LaunchState launchState;
-    public enum TurningState {
-        IDLE,
-        START_LEFT,
-        START_RIGHT,
-        READING,
-        STOP
+    public enum IntakeState {
+        IN,
+        OFF,
+        OUT
     }
-    public TurningState turningState;
+    public IntakeState intakeState;
     public void init(HardwareMap hardwareMap) {
 
         orientation = new RevHubOrientationOnRobot(RevHubOrientationOnRobot.LogoFacingDirection.UP, RevHubOrientationOnRobot.UsbFacingDirection.RIGHT);
@@ -242,12 +239,19 @@ public class Robot{
         rightActuator = hardwareMap.get(Servo.class, "Actuator1");
 
         launchState = LaunchState.IDLE;
+        intakeState = IntakeState.OFF;
 
         windmillServo = hardwareMap.get(CRServo.class, "windmillServo");
 
-        launcher = hardwareMap.get(DcMotor.class, "launcher");
-        launcher.setDirection(DcMotor.Direction.REVERSE);
-        launcher.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        launcher = hardwareMap.get(DcMotorEx.class, "launcher");
+        launcher.setDirection(DcMotorEx.Direction.FORWARD);
+        launcher.setMode(DcMotorEx.RunMode.RUN_USING_ENCODER);
+        launcher.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        PIDFCoefficients pidf = new PIDFCoefficients(94, 0,0, 12);
+        launcher.setPIDFCoefficients(DcMotorEx.RunMode.RUN_USING_ENCODER, pidf);
+
+        //vision = hardwareMap.get(Limelight3A.class, "limelight");
+        //limeLight = new LimeLight(vision);
     }
     public void updatePinPoint(){
         if (!isPinpointInitialized)
@@ -255,6 +259,9 @@ public class Robot{
         pinpoint.update();
     }
     public void move(double drive, double strafe, double twist, double time) {
+        drive = -drive;
+        //strafe = -strafe;
+        //twist = -twist;
         double[] speeds = {
                 (drive + strafe + twist),
                 (drive - strafe - twist),
@@ -269,16 +276,18 @@ public class Robot{
         }
     }
     public void stop() {setPower(0,0,0,0);}
-    public void intake(double power) {
-        intake_motor.setPower(power);
+    public void setIntake(double power) {intake_motor.setPower(power);}
+    public double getIntake() {
+        return intake_motor.getPower();
     }
-    //public void setFlyWheelVelocity(double velocity) {
-        //launcher.setVelocity(velocity);
-    //}
+    public void setFlyWheelVelocity(double velocity) {
+        launcher.setVelocity(velocity);
+    }
     public void setFE(double pos){rightActuator.setPosition(pos);}
     public double getFE(){return rightActuator.getPosition();}
-    public void shoot(boolean shotRequested, int velocity, int numShots) {
+    public void shoot(boolean startShoot, int velocity, int numShots) {
         numShotsRequested = numShots;
+        shotRequested = startShoot;
         target_velocity = Math.abs(velocity);
     }
     public Pose2D getPinpointPosition(){
@@ -310,6 +319,55 @@ public class Robot{
             telemetry.addData("ID seen", getTagID());
             telemetry.addData("Distance", getTagDistance());
             telemetry.addData("Pose", tagPose.getPosition().toUnit(DistanceUnit.INCH).toString());
+        }
+    }
+    public void setFeed(double speed){windmillServo.setPower(speed);}
+    public void stopFeed(){windmillServo.setPower(0);}
+    public void launch(){launchState = LaunchState.SPIN_UP;}
+    public void setLauncher(double speed){}
+    public double getLauncher(){return launcher.getVelocity();}
+    public void processStates(){
+        switch (launchState) {
+            case IDLE:
+                launcher.setVelocity(-30);
+                break;
+            case SPIN_UP:
+                launcher.setVelocity(1250);
+                if(launcher.getVelocity() >= 1200){
+                    launchState = LaunchState.LAUNCH;
+                }
+                break;
+            case LAUNCH:
+                break;
+            case LAUNCHING:
+                windmillServo.setPower(1);
+                break;
+            case SPIN_DOWN:
+                launcher.setVelocity(0);
+                windmillServo.setPower(0);
+                if(launcher.getVelocity() <= 200){
+                    launcher.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+                    launcher.setVelocity(0);
+                }
+                if(launcher.getVelocity() <= 25){
+                    launcher.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+                    launchState = LaunchState.IDLE;
+                }
+                break;
+        }
+
+    }
+    public void processIntake(){
+        switch(intakeState){
+            case IN:
+                intake_motor.setPower(-1);
+                break;
+            case OFF:
+                intake_motor.setPower(0);
+                break;
+            case OUT:
+                intake_motor.setPower(1);
+                break;
         }
     }
 }

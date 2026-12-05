@@ -11,22 +11,34 @@ public class Servos extends OpMode {
     @Override
     public void init(){
         robot.init(hardwareMap);
-        robot.setFE(0.24);
+        robot.setFE(0.29);
     }
+    private double RAPos;
     @Override
     public void loop(){
         if(gamepad1.dpadUpWasPressed()){
-            robot.setFE(robot.getFE()-0.01);
+            RAPos -= 0.01;
         }
         if(gamepad1.dpadDownWasPressed()){
-            robot.setFE(robot.getFE()+0.01);
+            RAPos += 0.01;
         }
         if(gamepad1.yWasPressed()){
-            robot.setFE(0.24);
+            robot.setFE(0.3);
+            RAPos = 0.3;
         }
         if(gamepad1.aWasPressed()){
-            robot.setFE(0.77);
+            robot.setFE(0.7);
+            RAPos = 0.7;
         }
+        if(gamepad1.bWasPressed()){
+            robot.setFE(RAPos);
+        }
+        telemetry.addData("Right Actuator Target Position",RAPos);
         telemetry.addData("Right Actuator Position",robot.getFE());
+        telemetry.addLine("Controls:");
+        telemetry.addLine("     UP-------------Y");
+        telemetry.addLine("     DOWN-----------A");
+        telemetry.addLine("    +INCREMENT------UP_ARROW");
+        telemetry.addLine("    -INCREMENT------DOWN_ARROW");
     }
 }
